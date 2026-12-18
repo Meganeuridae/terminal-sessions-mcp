@@ -57,8 +57,8 @@ __tsm_drain() {
   @DRAIN_CALL@
 }
 __tsm_end() {
-  local __tsm_s=$? __tsm_p="$\{PIPESTATUS[*]}" __tsm_f __tsm_n __tsm_cwd __tsm_j=$- __tsm_t
-  if [ -n "$\{__tsm_ps+x}" ]; then __tsm_p=$__tsm_ps; unset __tsm_ps; fi
+  local __tsm_s=$? __tsm_p=("$\{PIPESTATUS[@]}") __tsm_f __tsm_n __tsm_cwd __tsm_j=$- __tsm_t IFS=' '
+  if [ -n "$\{__tsm_ps+x}" ]; then __tsm_p=("$\{__tsm_ps[@]}"); unset __tsm_ps; fi
   set +m
   __tsm_f=$(__tsm_drain)
   __tsm_t=$(builtin trap -p INT)
@@ -68,7 +68,7 @@ __tsm_end() {
   __tsm_n=$__tsm_c.$__tsm_r
   builtin trap '' INT
   __tsm_next
-  builtin printf '\\033]133;D;%s;%s;%s;%s;%s;%s\\007' "$__tsm_n" "$__tsm_c.$__tsm_r" "$__tsm_s" "$__tsm_p" "$-" "$__tsm_cwd"
+  builtin printf '\\033]133;D;%s;%s;%s;%s;%s;%s\\007' "$__tsm_n" "$__tsm_c.$__tsm_r" "$__tsm_s" "$\{__tsm_p[*]}" "$-" "$__tsm_cwd"
   builtin eval "$\{__tsm_t:-builtin trap - INT}"
   case $- in *e*) return 0 ;; esac
   return "$__tsm_s"
@@ -345,7 +345,7 @@ export function commandFile(kind: ShellKind, dir: string, id: number, text: stri
       `case $\{PS0-} in *'133;C;'*) ;; *) builtin printf '\\033]133;C;%s.%s;\\007' "$__tsm_c" "$__tsm_r" ;; esac`,
       `builtin history -s -- ${sq(text)}`,
       '__tsm_rt=$(builtin trap -p RETURN)',
-      `builtin trap '__tsm_ps="$\{PIPESTATUS[*]}"' RETURN`,
+      `builtin trap '__tsm_ps=("$\{PIPESTATUS[@]}")' RETURN`,
       `builtin . ${sq(textFile)}`,
       '__tsm_st=$?',
       'case $(builtin trap -p RETURN) in *__tsm_ps=*) builtin trap - RETURN; builtin eval "$__tsm_rt" ;; esac',
@@ -498,6 +498,6 @@ export function farCommand(kind: FarKind, text: string): string {
   const e = escaped(text);
   if (kind === 'fish')
     return ` set -g __tsm_t (printf '%b' '${e}' | string collect -N); __tsm_pre; eval (printf '%s\\n\\nset -g __tsm_fps $pipestatus $status' "$__tsm_t" | string collect); __tsm_setst $__tsm_fps[-1]\r`;
-  const ps = kind === 'zsh' ? '$\{(j: :)pipestatus}' : '$\{PIPESTATUS[*]}';
-  return ` __tsm_t=$(printf '%b' '${e}'); __tsm_pre; builtin eval "$__tsm_t"$'\\n\\n''__tsm_st=$? __tsm_ps="${ps}"'; __tsm_hook 2>/dev/null; __tsm_setst "$__tsm_st"\r`;
+  const ps = kind === 'zsh' ? '"$\{(j: :)pipestatus}"' : '("$\{PIPESTATUS[@]}")';
+  return ` __tsm_t=$(printf '%b' '${e}'); __tsm_pre; builtin eval "$__tsm_t"$'\\n\\n''__tsm_st=$? __tsm_ps=${ps}'; __tsm_hook 2>/dev/null; __tsm_setst "$__tsm_st"\r`;
 }

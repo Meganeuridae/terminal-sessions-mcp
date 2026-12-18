@@ -259,3 +259,32 @@ test('send: an arrow key follows the cursor-key mode the program set', { timeout
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("run after Esc in bash's vi mode and a C-c sent at once: each refusal's advice, followed, gives a prompt run types at", { timeout: 60_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tsm-vi-'));
+  const h = new Host({ openSession, shell: '/bin/bash', env: configuredEnv(process.env, {}), sessionsDir: dir, startedAt: Date.now() });
+  const caller = { scope: 'v', takes: true, pushes: false };
+  try {
+    assert.equal((await h.call(caller, 'open', { name: 'v', cwd: dir })).isError, undefined);
+    const vi = await h.call(caller, 'run', { name: 'v', command: 'set -o vi', wait: 20 });
+    assert.equal(vi.isError, undefined, vi.text);
+    assert.equal((await h.call(caller, 'send', { name: 'v', keys: ['Esc'], wait: 0 })).isError, undefined);
+    const escAt = performance.now();
+    const first = await h.call(caller, 'run', { name: 'v', command: 'echo SHOULD_NOT_RUN', wait: 5 });
+    assert.equal(first.isError, true, first.text);
+    assert.match(first.text, /In bash's vi mode, a C-c sent within half a second of Esc only shows `\^C` and draws no prompt; `send` with `keys: \["C-c"\]` once that half second has passed draws one\.$/);
+    assert.equal((await h.call(caller, 'send', { name: 'v', keys: ['C-c'], wait: 0 })).isError, undefined);
+    assert.ok(performance.now() - escAt < 400, 'the C-c went within half a second of Esc');
+    const second = await h.call(caller, 'run', { name: 'v', command: 'echo SHOULD_NOT_RUN', wait: 5 });
+    assert.equal(second.isError, true, second.text);
+    assert.match(second.text, /`send` with `keys: \["C-c"\]`,? once that half second has passed,? draws one\.$/);
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, escAt + 600 - performance.now())));
+    assert.equal((await h.call(caller, 'send', { name: 'v', keys: ['C-c'], wait: 5 })).isError, undefined);
+    const third = await h.call(caller, 'run', { name: 'v', command: 'echo RAN_AFTER', wait: 20 });
+    assert.equal(third.isError, undefined, third.text);
+    assert.match(third.text, /^RAN_AFTER$/m, third.text);
+  } finally {
+    await h.closeAll();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

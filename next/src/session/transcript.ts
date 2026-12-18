@@ -97,7 +97,7 @@ export class Transcript {
         if (mode === 2) {
           this.freezeRows(this.lastRow());
           this.markRow(0, false);
-        }
+        } else this.markRow(this.firstLine() - this.term.buffer.normal.baseY);
       }
       return false;
     });
@@ -265,7 +265,11 @@ export class Transcript {
     for (const w of this.settledWaiters.splice(0)) w.resolve();
   }
 
-  /** The first unfrozen row. Its marker dies when its row is deleted or erased whole, so the row above anchors it too; with both gone, it is the screen's top. */
+  /**
+   * The first unfrozen row. Its marker dies when its row is deleted or erased whole, so the row above anchors it too; with both
+   * gone, it is the screen's top. A CSI 3 J trims every row above the screen, so before it the marker goes on the screen's row,
+   * which the trim keeps. Where no row is above it, it is the buffer's first row, which stays first as rows scroll off.
+   */
   private firstLine(): number {
     if (this.reset) {
       this.reset = false;
@@ -409,7 +413,7 @@ export class Transcript {
     this.above?.dispose();
     this.at = onRow ? this.term.registerMarker(row - b.cursorY) : undefined;
     this.above = row - 1 >= -b.baseY ? this.term.registerMarker(row - 1 - b.cursorY) : undefined;
-    this.anchored = true;
+    this.anchored = b.baseY + row > 0;
   }
 
   /**

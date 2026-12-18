@@ -694,6 +694,33 @@ test('the refusal at a typed line advises clearing the whole line, and run moves
   assert.match(looked.text, /unseen 1\nunseen 2/, 'output from before the run is still new to look');
 });
 
+test('the refusal after keys that drew nothing says they may have left the line editor in a mode, and advises a fresh prompt, after Esc once its half second has passed', async () => {
+  const { host, opened } = setup();
+  await host.call(agent(), 'open', { name: 'main' });
+  const s = opened[0]!;
+  s.frontNow = { state: 'prompt', since: Date.now(), pending: '\x1b' };
+  s.runMode = 'refuse';
+  const r = await host.call(agent(), 'run', { name: 'main', command: 'ls' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /Nothing was typed: the keys "\\u001b" were sent at this prompt and nothing they drew has been seen\. .*as Esc does in vi mode.* `send` with `keys: \["C-c"\]` draws a fresh prompt\. In bash's vi mode, a C-c sent within half a second of Esc only shows `\^C` and draws no prompt; `send` with `keys: \["C-c"\]` once that half second has passed draws one\.$/);
+  assert.doesNotMatch(r.text, /C-e/);
+  s.frontNow = { state: 'prompt', since: Date.now(), pending: '\x12' };
+  const searched = await host.call(agent(), 'run', { name: 'main', command: 'ls' });
+  assert.match(searched.text, /`send` with `keys: \["C-c"\]` draws a fresh prompt\.$/, 'without Esc among the keys, nothing of its half second');
+});
+
+test("the refusal at a line ending in ^C, an interrupt shown without a fresh prompt, advises C-c once Esc's half second has passed, and not C-e, C-u", async () => {
+  const { host, opened } = setup();
+  await host.call(agent(), 'open', { name: 'main' });
+  const s = opened[0]!;
+  s.frontNow = { state: 'prompt', since: Date.now(), pending: '^C' };
+  s.runMode = 'refuse';
+  const r = await host.call(agent(), 'run', { name: 'main', command: 'ls' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /Nothing was typed: "\^C" is on the prompt's line and not run\. The `\^C` there is an interrupt the line editor showed without drawing a fresh prompt, as bash's vi mode does for a C-c sent within half a second of Esc\. `send` with `keys: \["C-c"\]`, once that half second has passed, draws one\.$/);
+  assert.doesNotMatch(r.text, /C-e/);
+});
+
 test('unseen keeps nothing about a command the session has forgotten, and list clears only the reports it shows', async () => {
   const { host, opened } = setup();
   await host.call(agent(), 'open', { name: 'main' });
@@ -888,6 +915,25 @@ test('a timed-out look sets no watch for a caller that gets no pushes, and one p
   assert.equal(watches(), 0);
   for (let i = 0; i < 3; i++) await host.call(agent(), 'look', { name: 'main', match: `y${i}`, wait: 0 });
   assert.equal(watches(), 1);
+});
+
+test("run's notify_on sets no watch for a caller that gets no pushes, so its match wakes no one in the scope", async () => {
+  const { host, opened } = setup();
+  const wakes: Wake[] = [];
+  host.subscribe('a', async (w) => (wakes.push(w), true));
+  const watches = (s: FakeSession) => s.calls.filter((c) => c.method === 'watch').length - s.calls.filter((c) => c.method === 'unwatch').length;
+  for (const [i, caller] of [cli(), plain()].entries()) {
+    await host.call(agent(), 'open', { name: `s${i}` });
+    const s = opened[i]!;
+    s.runMode = 'run';
+    const r = await host.call(caller, 'run', { name: `s${i}`, command: 'serve', wait: 0, notify_on: 'needle' });
+    assert.equal(r.structured.running, true, r.text);
+    assert.equal(watches(s), 0);
+    s.print('a needle here');
+  }
+  await settle();
+  assert.deepEqual(wakes.map((w) => w.tag), []);
+  assert.ok(!(await unseenOf(host)).some((u) => /Matched at line/.test(u)));
 });
 
 test('a session that is closing refuses run, send, stop and integrate, and a forced close still goes through', async () => {
@@ -1238,10 +1284,10 @@ const unseenOf = async (host: Host): Promise<string[]> => (await host.call(cli()
 
 test('a pattern a command asked to be told of stays reported when its command ends before anyone saw the match', async () => {
   const { host, opened } = setup();
-  await host.call(plain(), 'open', { name: 'main' });
+  await host.call(agent(), 'open', { name: 'main' });
   const s = opened[0]!;
   running(s);
-  await host.call(plain(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 0 });
+  await host.call(agent(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 0 });
   s.print('a needle here');
   await settle();
   s.end(0);
@@ -1314,11 +1360,11 @@ test('a read search and a notify_on search of an ended command stop at the 55 s 
 
 test('a report keeps its status line whole when a directory holds a line break, and the status line stays one line', async () => {
   const { host, opened } = setup();
-  await host.call(plain(), 'open', { name: 'main', cwd: '/tmp' });
+  await host.call(agent(), 'open', { name: 'main', cwd: '/tmp' });
   const s = opened[0]!;
   s.dir = '/tmp/a\nb';
   running(s);
-  const r = await host.call(plain(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 0 });
+  const r = await host.call(agent(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 0 });
   assert.match(r.text.split('\n')[0]!, /^\[main · command 1 · still running · .* · \/tmp\/a\\nb\]$/);
   s.print('a needle here');
   await settle();
@@ -2023,10 +2069,10 @@ test('a report handed back sits where it happened, before a newer one, and both 
 
 test('a running command\'s notify_on watch names its command, and a cancelled stop hands the session its signal, asks nothing of it after, and answers nobody', async () => {
   const { host, opened } = setup();
-  await host.call(plain(), 'open', { name: 'main' });
+  await host.call(agent(), 'open', { name: 'main' });
   const s = opened[0]!;
   running(s);
-  await host.call(plain(), 'run', { name: 'main', command: 'make', notify_on: 'x', wait: 0 });
+  await host.call(agent(), 'run', { name: 'main', command: 'make', notify_on: 'x', wait: 0 });
   assert.deepEqual(s.calls.find((c) => c.method === 'watch')!.args.slice(1), [s.commands.get(1)!.from, 1]);
   let abort: AbortSignal | undefined;
   s.stop = async (_sig, opts) => {
@@ -2116,7 +2162,7 @@ test('a wait for input a cancelled call took is reported only while the program 
 
 test('a cancelled run keeps its command\'s notify_on watch, so the match is still reported', async () => {
   const { host, opened } = setup();
-  await host.call(plain(), 'open', { name: 'main' });
+  await host.call(agent(), 'open', { name: 'main' });
   const s = opened[0]!;
   running(s);
   const run = s.run.bind(s);
@@ -2126,7 +2172,7 @@ test('a cancelled run keeps its command\'s notify_on watch, so the match is stil
     return r;
   };
   const ac = new AbortController();
-  const running2 = host.call(plain(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 30 }, ac.signal);
+  const running2 = host.call(agent(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 30 }, ac.signal);
   await settle();
   ac.abort();
   assert.equal((await running2).structured.error, 'cancelled');

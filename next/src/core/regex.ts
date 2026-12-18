@@ -30,8 +30,9 @@
  * runner: one large pattern's match on one line can hold the daemon, and every session with
  * it, that long. That is one pattern's measurement, not a ceiling.
  * The window never falls under MIN_WINDOW, and a pattern whose size passes
- * MAX_EXPANDED_LENGTH is refused, so a pattern the parser models costs at most
- * MAX_EXPANDED_LENGTH × MIN_WINDOW units, about twice MATCH_COST. `execBounded`
+ * MAX_EXPANDED_LENGTH is refused, so a pattern costs at most
+ * MAX_EXPANDED_LENGTH × MIN_WINDOW units, about twice MATCH_COST. A pattern the parser
+ * can't read, such as one with a non-ASCII group name, has no size to check and is refused. `execBounded`
  * and `testBounded` match the head of a line within that window and say when
  * they cut (G11: truncation is visible).
  *
@@ -81,6 +82,9 @@ const windows = new WeakMap<RegExp, number>();
 const REFUSED =
   'patterns run on a linear-time engine, which has no back-references (\\1, \\k<name>) or lookahead ((?=…), (?!…)): rewrite the pattern without them (lookbehind, (?<=…) and (?<!…), works)';
 
+const UNREAD =
+  "this pattern has syntax the size check can't read, so its cost can't be bounded: a group name with characters other than ASCII letters, digits, _ and $, or an inline modifier such as (?i:…). Rename the group or leave its name out, and use the i flag";
+
 /**
  * Compile a caller's pattern, or throw invalid_argument. The result is not global
  * or sticky and captures nothing (see the module comment). Flags: `i`, `m` and
@@ -97,24 +101,22 @@ export function compileUserRegex(pattern: string, flags = ''): RegExp {
   }
   if (!LINEAR_REGEX) throw err('invalid_argument', "patterns can't be used here: this Node's linear-time regex engine can't be enabled, and patterns don't run without it. Calling again won't help: whoever runs the daemon can run it on a Node that enables the engine. `read` without `match` still gives the lines.");
   const source = base.includes('i') ? foldCase(pattern) : pattern;
-  // Syntax the parser does not model is compiled as written, on the smallest window.
+  // A pattern the parser can't read has a size nothing checked, so it isn't compiled.
   const parsed = parse(source);
-  let final = source;
-  let size: Node | undefined;
-  if (parsed) {
-    if (parsed.backref || parsed.lookahead) throw err('invalid_argument', REFUSED);
-    final = emit(parsed.node, 1);
-    if (final.length > MAX_EXPANDED_LENGTH) throw tooLarge();
-    size = parse(final)?.node;
-    if (size !== undefined && sizeOf(size) > MAX_EXPANDED_LENGTH) throw err('invalid_argument', `this pattern's counted repetition makes it too large for one match's budget (a size of ${sizeOf(size)}, past ${MAX_EXPANDED_LENGTH}): use + or * for long runs, or smaller counts`);
-  }
+  if (!parsed) throw err('invalid_argument', UNREAD);
+  if (parsed.backref || parsed.lookahead) throw err('invalid_argument', REFUSED);
+  const final = emit(parsed.node, 1);
+  if (final.length > MAX_EXPANDED_LENGTH) throw tooLarge();
+  const size = parse(final)?.node;
+  if (size === undefined) throw err('invalid_argument', UNREAD);
+  if (sizeOf(size) > MAX_EXPANDED_LENGTH) throw err('invalid_argument', `this pattern's counted repetition makes it too large for one match's budget (a size of ${sizeOf(size)}, past ${MAX_EXPANDED_LENGTH}): use + or * for long runs, or smaller counts`);
   let re: RegExp;
   try {
     re = new RegExp(final, `${base.replace('i', '')}l`);
   } catch {
     throw err('invalid_argument', 'pattern is not supported by this Node\'s linear-time regex engine; a simpler pattern may be');
   }
-  windows.set(re, size === undefined ? MIN_WINDOW : Math.max(MIN_WINDOW, Math.min(MAX_MATCH_INPUT, Math.floor(MATCH_COST / Math.max(1, sizeOf(size))))));
+  windows.set(re, Math.max(MIN_WINDOW, Math.min(MAX_MATCH_INPUT, Math.floor(MATCH_COST / Math.max(1, sizeOf(size))))));
   return re;
 }
 

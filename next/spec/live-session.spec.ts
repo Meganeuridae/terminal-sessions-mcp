@@ -294,6 +294,20 @@ for (const sh of shells) {
       assert.deepEqual(out(s, bare), ['abc']);
     });
 
+    test('a command that sets IFS leaves its own pipeline and directory, and later ones\', as they are, run or typed', { skip: sh.name !== 'bash' ? 'bash only: zsh and fish join the statuses themselves' : false }, async () => {
+      const s = await open(shell);
+      const home = s.cwd();
+      const r = await ran(s, "IFS=';'; false | true");
+      assert.deepEqual([r.end?.status, r.end?.pipeline, r.end?.cwd], [0, [1, 0], home]);
+      const sent = await s.send('false | true\r', { waitMs: 5000 });
+      const w = await s.wait({ kind: 'end' }, { waitMs: 5000, from: sent.lines.from });
+      const c = [...sent.ended, ...w.ended].at(-1) ?? s.last();
+      assert.deepEqual([c?.end?.status, c?.end?.pipeline, c?.end?.cwd], [0, [1, 0], home]);
+      const later = await ran(s, 'true | false');
+      assert.deepEqual([later.end?.status, later.end?.pipeline, later.end?.cwd], [1, [0, 1], home]);
+      assert.equal(s.cwd(), home);
+    });
+
     test('output is cut at its end by cells, so a wide or combining character before the prompt stays whole', async () => {
       const s = await open(shell);
       assert.deepEqual(out(s, await ran(s, "printf '界'")), ['界']);
@@ -683,6 +697,17 @@ for (const sh of shells) {
       assert.equal(o[4999], '5000');
       const k = await ran(s, `echo before; printf '\\033[H\\033[2J\\033[3J'; echo after`);
       assert.deepEqual(out(s, k), ['before', 'after']);
+    });
+
+    test('after a clear that also erases the scrollback, output longer than the screen comes back whole, in either order and before anything scrolled', async () => {
+      const seq = Array.from({ length: 300 }, (_, i) => String(i + 1));
+      for (const [clear, first] of [['\\033[H\\033[2J\\033[3J', 'seq 1 100'], ['\\033[3J\\033[H\\033[2J', 'seq 1 100'], ['\\033[H\\033[2J\\033[3J', undefined]] as const) {
+        const s = await open(shell);
+        if (first) assert.equal(out(s, await ran(s, first)).length, 100);
+        await ran(s, `printf '${clear}'`);
+        assert.deepEqual(out(s, await ran(s, 'seq 1 300')), seq, `after ${clear}${first ? '' : ' in a fresh session'}`);
+        assert.deepEqual(out(s, await ran(s, 'seq 1 300')), seq, `again after ${clear}${first ? '' : ' in a fresh session'}`);
+      }
     });
 
     test('wrapped lines come back joined', async () => {
@@ -1498,6 +1523,16 @@ async function far(s: Session, shell: string, env: Record<string, string> = {}):
 for (const sh of shells) {
   describe(`${sh.name} given the integration through a relay`, { skip: sh.path ? false : `${sh.name} is not installed` }, () => {
     const shell = sh.path!;
+
+    test('there, a command that sets IFS leaves its own pipeline and directory as they are', { skip: sh.name !== 'bash' ? 'bash only: zsh and fish join the statuses themselves' : false }, async () => {
+      const s = await open(shell);
+      await far(s, shell);
+      const cd = await ran(s, 'cd /');
+      assert.equal(cd.end?.cwd, '/');
+      const r = await ran(s, "IFS=';'; false | true");
+      assert.deepEqual([r.end?.status, r.end?.pipeline, r.end?.cwd], [0, [1, 0], '/']);
+      assert.equal(s.cwd(), '/');
+    });
 
     test('run there has statuses, the pipeline\'s and the directory; once it exits, the session\'s own shell is in front, as before', async () => {
       const s = await open(shell);
@@ -3182,6 +3217,61 @@ test("text sent at the prompt stays pending, so run refuses, until the prompt's 
   assert.equal((await s.run('echo x', { waitMs: 2000 })).kind, 'refused');
   await s.send('', { waitMs: 2000, keys: ['C-c'], quietMs: 200 });
   assert.deepEqual(out(s, await ran(s, 'echo after')), ['after']);
+  await s.close({ force: true, deadline: by() });
+});
+
+for (const [name, rc] of [
+  ['bash', 'set -o vi\n'],
+  ['zsh', 'bindkey -v\n'],
+] as const) {
+  test(`after Esc in ${name}'s vi mode, which draws nothing, run refuses until a fresh prompt`, { skip: which(name) ? false : `${name} is needed` }, async () => {
+    const s = await open(which(name)!, { rc });
+    await s.send('', { waitMs: 2000, keys: ['Esc'], quietMs: 200 });
+    await pendingIs(s, '\x1b');
+    assert.equal((await s.run('echo SHOULD_NOT_RUN', { waitMs: 2000 })).kind, 'refused');
+    // readline waits 500 ms (keyseq-timeout) to tell Esc from the start of a key's sequence; a C-c within that draws no prompt.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await s.send('', { waitMs: 2000, keys: ['C-c'], quietMs: 200 });
+    assert.deepEqual(out(s, await ran(s, 'echo after')), ['after']);
+    assert.ok(!s.lines(0).lines.some((l) => l.includes('SHOULD_NOT_RUN')));
+    await s.close({ force: true, deadline: by() });
+  });
+}
+
+for (const [name, mode, rc, drawn] of [
+  ['bash', 'emacs', '', {}],
+  ['bash', 'vi', 'set -o vi\n', { 'C-g': '^G' }],
+  ['zsh', 'emacs', '', {}],
+  ['zsh', 'vi', 'bindkey -v\n', { 'C-z': '^Z', 'C-\\': '^\\' }],
+] as const) {
+  test(`in ${name}'s ${mode} keys, C-g, C-z and C-\\ at an empty prompt leave run free, or draw themselves as text it refuses`, { skip: which(name) ? false : `${name} is needed` }, async () => {
+    const s = await open(which(name)!, { rc });
+    for (const [i, key] of (['C-g', 'C-z', 'C-\\'] as const).entries()) {
+      await s.send('', { waitMs: 2000, keys: [key], quietMs: 200 });
+      const text = (drawn as Partial<Record<string, string>>)[key];
+      if (text) {
+        await pendingIs(s, text);
+        assert.equal((await s.run('echo SHOULD_NOT_RUN', { waitMs: 2000 })).kind, 'refused', key);
+        await s.send('', { waitMs: 2000, keys: ['C-u'], quietMs: 200 });
+      }
+      assert.deepEqual(out(s, await ran(s, `echo after-${i}`)), [`after-${i}`], key);
+    }
+    assert.ok(!s.lines(0).lines.some((l) => l.includes('SHOULD_NOT_RUN')));
+    await s.close({ force: true, deadline: by() });
+  });
+}
+
+test("after C-r, whose search prompt draws nothing past the prompt's end mark, run refuses until a fresh prompt, and the keys its refusal names leave run free", { skip: which('bash') ? false : 'bash is needed' }, async () => {
+  // A prompt longer than readline's search prompt, which draws over it from the line's start.
+  const s = await open(which('bash')!, { rc: `PS1='${'p'.repeat(40)}> '\n` });
+  await s.send('', { waitMs: 2000, keys: ['C-r'], quietMs: 200 });
+  await eventually('the search prompt is drawn', () => s.screen().rows.some((l) => l.includes('reverse-i-search')));
+  await pendingIs(s, '\x12');
+  assert.equal((await s.run('echo SHOULD_NOT_RUN', { waitMs: 2000 })).kind, 'refused');
+  await s.send('', { waitMs: 2000, keys: ['C-c'], quietMs: 200 });
+  await s.send('', { waitMs: 2000, keys: ['C-e', 'C-u'], quietMs: 200 });
+  assert.deepEqual(out(s, await ran(s, 'echo after')), ['after']);
+  assert.ok(!s.lines(0).lines.some((l) => l.includes('SHOULD_NOT_RUN')));
   await s.close({ force: true, deadline: by() });
 });
 

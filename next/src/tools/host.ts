@@ -358,7 +358,7 @@ export class Host {
     const notify = a.notify_on !== undefined ? this.regex(a.notify_on as string, 'notify_on', 'nothing was typed') : undefined;
     const r = await e.session.run(a.command as string, { waitMs: this.waitMs(a), take: caller.takes, ...(signal ? { signal } : {}) });
     held.took = r.took;
-    if (r.kind === 'running' && notify && !e.closing) e.watches.set(e.session.watch(notify, r.command.from, r.command.id), { key: this.pushKey(e, r.command.id, 'match'), command: r.command.id });
+    if (r.kind === 'running' && notify && caller.pushes && !e.closing) e.watches.set(e.session.watch(notify, r.command.from, r.command.id), { key: this.pushKey(e, r.command.id, 'match'), command: r.command.id });
     if (signal?.aborted) return this.cancelled(held);
     if (e.closing) return this.closed(e, held, r.kind === 'refused' ? 'Nothing was typed.' : typedText(r.command), r.kind === 'refused' ? [] : endOf(r.command));
     if (r.kind === 'refused' && r.tooLong) {
@@ -934,6 +934,9 @@ function integrateHint(argv: string): string {
 function refusalAdvice(front: Front, tool: 'run' | 'integrate' | 'stop'): string {
   switch (front.state) {
     case 'prompt':
+      // Read from the screen, the line holds no control character; one in it was sent, and nothing it drew has been seen.
+      if (/[\x00-\x1f\x7f]/.test(front.pending ?? '')) return `the keys ${quotedString(front.pending!)} were sent at this prompt and nothing they drew has been seen. They may have left the line editor in a mode, a search or a prefix where typed text isn't plain input, as Esc does in vi mode or C-r does. \`send\` with \`keys: ["C-c"]\` draws a fresh prompt.${front.pending!.includes('\x1b') ? ' In bash\'s vi mode, a C-c sent within half a second of Esc only shows `^C` and draws no prompt; `send` with `keys: ["C-c"]` once that half second has passed draws one.' : ''}`;
+      if (/\^C$/.test(front.pending ?? '')) return `${quotedString(front.pending!)} is on the prompt's line and not run. The \`^C\` there is an interrupt the line editor showed without drawing a fresh prompt, as bash's vi mode does for a C-c sent within half a second of Esc. \`send\` with \`keys: ["C-c"]\`, once that half second has passed, draws one.`;
       return `${quotedString(front.pending ?? '')} is on the prompt's line and not run. With a line editor's default keys, \`send\` with \`keys: ["C-e", "C-u"]\` clears the line, or \`keys: ["Enter"]\` runs it. If the prompt or a job drew it, \`keys: ["C-c"]\` draws a fresh prompt.`;
     case 'running':
       if (front.within) return `the shell within ${quoted(front.within.argv)} is running a command. \`look\` with \`until: "end"\` waits for it, \`send\` types into it, \`stop\` types Ctrl-C to it.`;
