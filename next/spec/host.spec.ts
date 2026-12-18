@@ -694,7 +694,7 @@ test('the refusal at a typed line advises clearing the whole line, and run moves
   assert.match(looked.text, /unseen 1\nunseen 2/, 'output from before the run is still new to look');
 });
 
-test('the refusal after keys that drew nothing says they may have left the line editor in a mode, and advises a fresh prompt', async () => {
+test('the refusal after keys that drew nothing says they may have left the line editor in a mode, and advises a fresh prompt, after Esc once its half second has passed', async () => {
   const { host, opened } = setup();
   await host.call(agent(), 'open', { name: 'main' });
   const s = opened[0]!;
@@ -702,7 +702,22 @@ test('the refusal after keys that drew nothing says they may have left the line 
   s.runMode = 'refuse';
   const r = await host.call(agent(), 'run', { name: 'main', command: 'ls' });
   assert.equal(r.isError, true);
-  assert.match(r.text, /Nothing was typed: the keys "\\u001b" were sent at this prompt and nothing they drew has been seen\. .*as Esc does in vi mode.* `send` with `keys: \["C-c"\]` draws a fresh prompt\.$/);
+  assert.match(r.text, /Nothing was typed: the keys "\\u001b" were sent at this prompt and nothing they drew has been seen\. .*as Esc does in vi mode.* `send` with `keys: \["C-c"\]` draws a fresh prompt\. In bash's vi mode, a C-c sent within half a second of Esc only shows `\^C` and draws no prompt; `send` with `keys: \["C-c"\]` once that half second has passed draws one\.$/);
+  assert.doesNotMatch(r.text, /C-e/);
+  s.frontNow = { state: 'prompt', since: Date.now(), pending: '\x12' };
+  const searched = await host.call(agent(), 'run', { name: 'main', command: 'ls' });
+  assert.match(searched.text, /`send` with `keys: \["C-c"\]` draws a fresh prompt\.$/, 'without Esc among the keys, nothing of its half second');
+});
+
+test("the refusal at a line ending in ^C, an interrupt shown without a fresh prompt, advises C-c once Esc's half second has passed, and not C-e, C-u", async () => {
+  const { host, opened } = setup();
+  await host.call(agent(), 'open', { name: 'main' });
+  const s = opened[0]!;
+  s.frontNow = { state: 'prompt', since: Date.now(), pending: '^C' };
+  s.runMode = 'refuse';
+  const r = await host.call(agent(), 'run', { name: 'main', command: 'ls' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /Nothing was typed: "\^C" is on the prompt's line and not run\. The `\^C` there is an interrupt the line editor showed without drawing a fresh prompt, as bash's vi mode does for a C-c sent within half a second of Esc\. `send` with `keys: \["C-c"\]`, once that half second has passed, draws one\.$/);
   assert.doesNotMatch(r.text, /C-e/);
 });
 
