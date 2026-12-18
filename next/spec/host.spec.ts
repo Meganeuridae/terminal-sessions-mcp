@@ -902,6 +902,25 @@ test('a timed-out look sets no watch for a caller that gets no pushes, and one p
   assert.equal(watches(), 1);
 });
 
+test("run's notify_on sets no watch for a caller that gets no pushes, so its match wakes no one in the scope", async () => {
+  const { host, opened } = setup();
+  const wakes: Wake[] = [];
+  host.subscribe('a', async (w) => (wakes.push(w), true));
+  const watches = (s: FakeSession) => s.calls.filter((c) => c.method === 'watch').length - s.calls.filter((c) => c.method === 'unwatch').length;
+  for (const [i, caller] of [cli(), plain()].entries()) {
+    await host.call(agent(), 'open', { name: `s${i}` });
+    const s = opened[i]!;
+    s.runMode = 'run';
+    const r = await host.call(caller, 'run', { name: `s${i}`, command: 'serve', wait: 0, notify_on: 'needle' });
+    assert.equal(r.structured.running, true, r.text);
+    assert.equal(watches(s), 0);
+    s.print('a needle here');
+  }
+  await settle();
+  assert.deepEqual(wakes.map((w) => w.tag), []);
+  assert.ok(!(await unseenOf(host)).some((u) => /Matched at line/.test(u)));
+});
+
 test('a session that is closing refuses run, send, stop and integrate, and a forced close still goes through', async () => {
   const { host, opened } = setup();
   await host.call(agent(), 'open', { name: 'main' });
@@ -1250,10 +1269,10 @@ const unseenOf = async (host: Host): Promise<string[]> => (await host.call(cli()
 
 test('a pattern a command asked to be told of stays reported when its command ends before anyone saw the match', async () => {
   const { host, opened } = setup();
-  await host.call(plain(), 'open', { name: 'main' });
+  await host.call(agent(), 'open', { name: 'main' });
   const s = opened[0]!;
   running(s);
-  await host.call(plain(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 0 });
+  await host.call(agent(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 0 });
   s.print('a needle here');
   await settle();
   s.end(0);
@@ -1326,11 +1345,11 @@ test('a read search and a notify_on search of an ended command stop at the 55 s 
 
 test('a report keeps its status line whole when a directory holds a line break, and the status line stays one line', async () => {
   const { host, opened } = setup();
-  await host.call(plain(), 'open', { name: 'main', cwd: '/tmp' });
+  await host.call(agent(), 'open', { name: 'main', cwd: '/tmp' });
   const s = opened[0]!;
   s.dir = '/tmp/a\nb';
   running(s);
-  const r = await host.call(plain(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 0 });
+  const r = await host.call(agent(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 0 });
   assert.match(r.text.split('\n')[0]!, /^\[main · command 1 · still running · .* · \/tmp\/a\\nb\]$/);
   s.print('a needle here');
   await settle();
@@ -2035,10 +2054,10 @@ test('a report handed back sits where it happened, before a newer one, and both 
 
 test('a running command\'s notify_on watch names its command, and a cancelled stop hands the session its signal, asks nothing of it after, and answers nobody', async () => {
   const { host, opened } = setup();
-  await host.call(plain(), 'open', { name: 'main' });
+  await host.call(agent(), 'open', { name: 'main' });
   const s = opened[0]!;
   running(s);
-  await host.call(plain(), 'run', { name: 'main', command: 'make', notify_on: 'x', wait: 0 });
+  await host.call(agent(), 'run', { name: 'main', command: 'make', notify_on: 'x', wait: 0 });
   assert.deepEqual(s.calls.find((c) => c.method === 'watch')!.args.slice(1), [s.commands.get(1)!.from, 1]);
   let abort: AbortSignal | undefined;
   s.stop = async (_sig, opts) => {
@@ -2128,7 +2147,7 @@ test('a wait for input a cancelled call took is reported only while the program 
 
 test('a cancelled run keeps its command\'s notify_on watch, so the match is still reported', async () => {
   const { host, opened } = setup();
-  await host.call(plain(), 'open', { name: 'main' });
+  await host.call(agent(), 'open', { name: 'main' });
   const s = opened[0]!;
   running(s);
   const run = s.run.bind(s);
@@ -2138,7 +2157,7 @@ test('a cancelled run keeps its command\'s notify_on watch, so the match is stil
     return r;
   };
   const ac = new AbortController();
-  const running2 = host.call(plain(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 30 }, ac.signal);
+  const running2 = host.call(agent(), 'run', { name: 'main', command: 'make', notify_on: 'needle', wait: 30 }, ac.signal);
   await settle();
   ac.abort();
   assert.equal((await running2).structured.error, 'cancelled');
