@@ -3196,6 +3196,38 @@ test("text sent at the prompt stays pending, so run refuses, until the prompt's 
   await s.close({ force: true, deadline: by() });
 });
 
+for (const [name, rc] of [
+  ['bash', 'set -o vi\n'],
+  ['zsh', 'bindkey -v\n'],
+] as const) {
+  test(`after Esc in ${name}'s vi mode, which draws nothing, run refuses until a fresh prompt`, { skip: which(name) ? false : `${name} is needed` }, async () => {
+    const s = await open(which(name)!, { rc });
+    await s.send('', { waitMs: 2000, keys: ['Esc'], quietMs: 200 });
+    await pendingIs(s, '\x1b');
+    assert.equal((await s.run('echo SHOULD_NOT_RUN', { waitMs: 2000 })).kind, 'refused');
+    // readline waits 500 ms (keyseq-timeout) to tell Esc from the start of a key's sequence; a C-c within that draws no prompt.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await s.send('', { waitMs: 2000, keys: ['C-c'], quietMs: 200 });
+    assert.deepEqual(out(s, await ran(s, 'echo after')), ['after']);
+    assert.ok(!s.lines(0).lines.some((l) => l.includes('SHOULD_NOT_RUN')));
+    await s.close({ force: true, deadline: by() });
+  });
+}
+
+test("after C-r, whose search prompt draws nothing past the prompt's end mark, run refuses until a fresh prompt, and the keys its refusal names leave run free", { skip: which('bash') ? false : 'bash is needed' }, async () => {
+  // A prompt longer than readline's search prompt, which draws over it from the line's start.
+  const s = await open(which('bash')!, { rc: `PS1='${'p'.repeat(40)}> '\n` });
+  await s.send('', { waitMs: 2000, keys: ['C-r'], quietMs: 200 });
+  await eventually('the search prompt is drawn', () => s.screen().rows.some((l) => l.includes('reverse-i-search')));
+  await pendingIs(s, '\x12');
+  assert.equal((await s.run('echo SHOULD_NOT_RUN', { waitMs: 2000 })).kind, 'refused');
+  await s.send('', { waitMs: 2000, keys: ['C-c'], quietMs: 200 });
+  await s.send('', { waitMs: 2000, keys: ['C-e', 'C-u'], quietMs: 200 });
+  assert.deepEqual(out(s, await ran(s, 'echo after')), ['after']);
+  assert.ok(!s.lines(0).lines.some((l) => l.includes('SHOULD_NOT_RUN')));
+  await s.close({ force: true, deadline: by() });
+});
+
 test("output a job prints onto the prompt's line, with the cursor after it, isn't taken for the prompt's own, so run refuses", { skip: which('bash') ? false : 'bash is needed' }, async () => {
   const s = await open(which('bash')!);
   const gate = path.join(tmp, `gate-${++gates}`);

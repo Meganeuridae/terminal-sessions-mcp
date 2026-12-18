@@ -111,6 +111,12 @@ const MAC_LOOK_EVERY_MS = 250;
  * other space, such as a no-break space, is input a line editor hands the shell. A line break here only joins the line's rows.
  */
 const emptyText = (text: string): boolean => /^[ \n]*$/.test(text);
+/**
+ * Keys sent at the prompt that leave a line editor taking plain text: C-a, C-b, C-e, C-f, C-h, C-k, C-u, C-w and DEL move or
+ * delete in emacs keys, and delete or are typed as text in bash's and zsh's vi insert mode; C-c interrupts. Any other key, such
+ * as Esc in vi mode, C-r, C-x, C-v or Tab, can leave it in a mode, a search or a prefix where typed text isn't plain input.
+ */
+const inertKeys = (sent: string): boolean => /^[\x01\x02\x03\x05\x06\x08\x0b\x15\x17\x7f]*$/.test(sent);
 /** How long the shell's own read must have been seen before it counts as a builtin read: a bound on the kernel's delivery of output the shell wrote before it began reading, not a proof. */
 const SHELL_READ_FLOOR_MS = 50;
 
@@ -785,7 +791,8 @@ class LiveSession implements Session {
    * the cursor counts only then, since a line editor can draw its own there, as fish draws its suggestion. The rest is taken while
    * nothing has been sent at this prompt and the cursor sits at the end mark, so text a line editor draws there with the cursor
    * after it isn't taken in. With no rest taken, any text counts. Until a parse changes the prompt's line or the cursor after the last
-   * `send` here, what was sent: output from elsewhere, or a far echo still on its way, says nothing of the line.
+   * `send` here, what was sent: output from elsewhere, or a far echo still on its way, says nothing of the line. Keys that leave a
+   * line editor taking plain text (inertKeys) don't count; any other key sent here counts on while the cursor is before the end mark.
    */
   private pending(): string | undefined {
     const b = this.top.promptAt;
@@ -802,9 +809,12 @@ class LiveSession implements Session {
     if (this.top.sentAt !== b && cur.line === b.line && cur.col === b.col) this.top.rest = { at: b, text };
     if (!emptyText(text) && !(this.top.rest?.at === b && this.top.rest.text === text)) return text.replace(/^[ \n]+|[ \n]+$/g, '');
     const sent = this.top.sentPending;
-    if (sent === undefined || !/[^\x00-\x20\x7f]/.test(sent)) return undefined;
+    if (sent === undefined || inertKeys(sent)) return undefined;
     const v = this.top.sentView;
-    return !this.t.caughtUp || (v?.at === b && !v.changed) ? sent : undefined;
+    // A line editor taking plain text keeps the cursor at or past the prompt's end; before it, the cursor is in what the editor drew
+    // over the prompt, as readline's search prompt over a longer prompt.
+    const behind = cur.line < b.line || (cur.line === b.line && cur.col < b.col);
+    return behind || !this.t.caughtUp || (v?.at === b && !v.changed) ? sent : undefined;
   }
 
   /** Marks the view `send` took as changed once a parse leaves the prompt's line or the cursor other than they were. */

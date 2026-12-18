@@ -694,6 +694,18 @@ test('the refusal at a typed line advises clearing the whole line, and run moves
   assert.match(looked.text, /unseen 1\nunseen 2/, 'output from before the run is still new to look');
 });
 
+test('the refusal after keys that drew nothing says they may have left the line editor in a mode, and advises a fresh prompt', async () => {
+  const { host, opened } = setup();
+  await host.call(agent(), 'open', { name: 'main' });
+  const s = opened[0]!;
+  s.frontNow = { state: 'prompt', since: Date.now(), pending: '\x1b' };
+  s.runMode = 'refuse';
+  const r = await host.call(agent(), 'run', { name: 'main', command: 'ls' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /Nothing was typed: the keys "\\u001b" were sent at this prompt and nothing they drew has been seen\. .*as Esc does in vi mode.* `send` with `keys: \["C-c"\]` draws a fresh prompt\.$/);
+  assert.doesNotMatch(r.text, /C-e/);
+});
+
 test('unseen keeps nothing about a command the session has forgotten, and list clears only the reports it shows', async () => {
   const { host, opened } = setup();
   await host.call(agent(), 'open', { name: 'main' });
