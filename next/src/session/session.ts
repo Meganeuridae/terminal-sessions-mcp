@@ -113,10 +113,12 @@ const MAC_LOOK_EVERY_MS = 250;
 const emptyText = (text: string): boolean => /^[ \n]*$/.test(text);
 /**
  * Keys sent at the prompt that leave a line editor taking plain text: C-a, C-b, C-e, C-f, C-h, C-k, C-u, C-w and DEL move or
- * delete in emacs keys, and delete or are typed as text in bash's and zsh's vi insert mode; C-c interrupts. Any other key, such
- * as Esc in vi mode, C-r, C-x, C-v or Tab, can leave it in a mode, a search or a prefix where typed text isn't plain input.
+ * delete in emacs keys, and delete or are typed as text in bash's and zsh's vi insert mode; C-c interrupts; C-g aborts in emacs
+ * keys, is typed as text in bash's vi insert mode and lists expansions in zsh's; C-z and C-\ are signals a shell at its prompt
+ * ignores, or are typed as text in zsh's vi insert mode. Any other key, such as Esc in vi mode, C-r, C-x, C-v or Tab, can leave it
+ * in a mode, a search or a prefix where typed text isn't plain input.
  */
-const inertKeys = (sent: string): boolean => /^[\x01\x02\x03\x05\x06\x08\x0b\x15\x17\x7f]*$/.test(sent);
+const inertKeys = (sent: string): boolean => /^[\x01\x02\x03\x05\x06\x07\x08\x0b\x15\x17\x1a\x1c\x7f]*$/.test(sent);
 /** How long the shell's own read must have been seen before it counts as a builtin read: a bound on the kernel's delivery of output the shell wrote before it began reading, not a proof. */
 const SHELL_READ_FLOOR_MS = 50;
 

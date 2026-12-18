@@ -3238,6 +3238,29 @@ for (const [name, rc] of [
   });
 }
 
+for (const [name, mode, rc, drawn] of [
+  ['bash', 'emacs', '', {}],
+  ['bash', 'vi', 'set -o vi\n', { 'C-g': '^G' }],
+  ['zsh', 'emacs', '', {}],
+  ['zsh', 'vi', 'bindkey -v\n', { 'C-z': '^Z', 'C-\\': '^\\' }],
+] as const) {
+  test(`in ${name}'s ${mode} keys, C-g, C-z and C-\\ at an empty prompt leave run free, or draw themselves as text it refuses`, { skip: which(name) ? false : `${name} is needed` }, async () => {
+    const s = await open(which(name)!, { rc });
+    for (const [i, key] of (['C-g', 'C-z', 'C-\\'] as const).entries()) {
+      await s.send('', { waitMs: 2000, keys: [key], quietMs: 200 });
+      const text = (drawn as Partial<Record<string, string>>)[key];
+      if (text) {
+        await pendingIs(s, text);
+        assert.equal((await s.run('echo SHOULD_NOT_RUN', { waitMs: 2000 })).kind, 'refused', key);
+        await s.send('', { waitMs: 2000, keys: ['C-u'], quietMs: 200 });
+      }
+      assert.deepEqual(out(s, await ran(s, `echo after-${i}`)), [`after-${i}`], key);
+    }
+    assert.ok(!s.lines(0).lines.some((l) => l.includes('SHOULD_NOT_RUN')));
+    await s.close({ force: true, deadline: by() });
+  });
+}
+
 test("after C-r, whose search prompt draws nothing past the prompt's end mark, run refuses until a fresh prompt, and the keys its refusal names leave run free", { skip: which('bash') ? false : 'bash is needed' }, async () => {
   // A prompt longer than readline's search prompt, which draws over it from the line's start.
   const s = await open(which('bash')!, { rc: `PS1='${'p'.repeat(40)}> '\n` });
