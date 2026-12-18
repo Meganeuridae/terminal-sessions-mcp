@@ -294,6 +294,20 @@ for (const sh of shells) {
       assert.deepEqual(out(s, bare), ['abc']);
     });
 
+    test('a command that sets IFS leaves its own pipeline and directory, and later ones\', as they are, run or typed', { skip: sh.name !== 'bash' ? 'bash only: zsh and fish join the statuses themselves' : false }, async () => {
+      const s = await open(shell);
+      const home = s.cwd();
+      const r = await ran(s, "IFS=';'; false | true");
+      assert.deepEqual([r.end?.status, r.end?.pipeline, r.end?.cwd], [0, [1, 0], home]);
+      const sent = await s.send('false | true\r', { waitMs: 5000 });
+      const w = await s.wait({ kind: 'end' }, { waitMs: 5000, from: sent.lines.from });
+      const c = [...sent.ended, ...w.ended].at(-1) ?? s.last();
+      assert.deepEqual([c?.end?.status, c?.end?.pipeline, c?.end?.cwd], [0, [1, 0], home]);
+      const later = await ran(s, 'true | false');
+      assert.deepEqual([later.end?.status, later.end?.pipeline, later.end?.cwd], [1, [0, 1], home]);
+      assert.equal(s.cwd(), home);
+    });
+
     test('output is cut at its end by cells, so a wide or combining character before the prompt stays whole', async () => {
       const s = await open(shell);
       assert.deepEqual(out(s, await ran(s, "printf '界'")), ['界']);
@@ -1509,6 +1523,16 @@ async function far(s: Session, shell: string, env: Record<string, string> = {}):
 for (const sh of shells) {
   describe(`${sh.name} given the integration through a relay`, { skip: sh.path ? false : `${sh.name} is not installed` }, () => {
     const shell = sh.path!;
+
+    test('there, a command that sets IFS leaves its own pipeline and directory as they are', { skip: sh.name !== 'bash' ? 'bash only: zsh and fish join the statuses themselves' : false }, async () => {
+      const s = await open(shell);
+      await far(s, shell);
+      const cd = await ran(s, 'cd /');
+      assert.equal(cd.end?.cwd, '/');
+      const r = await ran(s, "IFS=';'; false | true");
+      assert.deepEqual([r.end?.status, r.end?.pipeline, r.end?.cwd], [0, [1, 0], '/']);
+      assert.equal(s.cwd(), '/');
+    });
 
     test('run there has statuses, the pipeline\'s and the directory; once it exits, the session\'s own shell is in front, as before', async () => {
       const s = await open(shell);
