@@ -685,6 +685,17 @@ for (const sh of shells) {
       assert.deepEqual(out(s, k), ['before', 'after']);
     });
 
+    test('after a clear that also erases the scrollback, output longer than the screen comes back whole, in either order and before anything scrolled', async () => {
+      const seq = Array.from({ length: 300 }, (_, i) => String(i + 1));
+      for (const [clear, first] of [['\\033[H\\033[2J\\033[3J', 'seq 1 100'], ['\\033[3J\\033[H\\033[2J', 'seq 1 100'], ['\\033[H\\033[2J\\033[3J', undefined]] as const) {
+        const s = await open(shell);
+        if (first) assert.equal(out(s, await ran(s, first)).length, 100);
+        await ran(s, `printf '${clear}'`);
+        assert.deepEqual(out(s, await ran(s, 'seq 1 300')), seq, `after ${clear}${first ? '' : ' in a fresh session'}`);
+        assert.deepEqual(out(s, await ran(s, 'seq 1 300')), seq, `again after ${clear}${first ? '' : ' in a fresh session'}`);
+      }
+    });
+
     test('wrapped lines come back joined', async () => {
       const s = await open(shell, { cols: 20 });
       assert.deepEqual(out(s, await ran(s, `echo ${'x'.repeat(50)}`)), ['x'.repeat(50)]);
