@@ -112,6 +112,16 @@ test('regex: refusals are invalid_argument with a reason', () => {
   refused('x'.repeat(1001), '', /longer/);
 });
 
+test('regex: a pattern whose size the parser can\'t read is refused, not compiled unchecked', () => {
+  const unread = (p: string) =>
+    assert.throws(() => compileUserRegex(p), (e: Error & { code?: string }) => e.code === 'invalid_argument' && /can't read/.test(e.message) && /group name/.test(e.message));
+  const big = (name: string) => `(?<${name}>a)(${'(a?)'.repeat(240)}){16}`;
+  // With an ASCII group name the size check reads it and refuses it; a non-ASCII name hid it from that check.
+  assert.throws(() => compileUserRegex(big('e')), (e: Error & { code?: string }) => e.code === 'invalid_argument' && /too large for one match's budget/.test(e.message));
+  unread(big('\u00e9'));
+  unread('(?<\u00e9>a)b');
+});
+
 // ───────────── er-9 / atc-2 / m2-5: bounded matching of caller patterns ─────────────
 
 /** A small seeded PRNG, so a failing case reproduces. */
