@@ -3,7 +3,7 @@ name: Test
 on:
   pull_request:
   push:
-    branches: [main, redesign/m1, land/2.0]
+    branches: [main]
 
 permissions:
   contents: read
