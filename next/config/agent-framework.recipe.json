@@ -1,7 +1,6 @@
 {
-  "mcplServers": [
-    {
-      "id": "terminal",
+  "mcpServers": {
+    "terminal": {
       "transport": "stdio",
       "command": "tsm-relay",
       "args": ["--scope", "AGENT"],
@@ -9,5 +8,5 @@
       "reconnect": true,
       "enabledFeatureSets": ["terminal.tools", "terminal.events"]
     }
-  ]
+  }
 }

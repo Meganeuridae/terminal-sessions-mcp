@@ -86,10 +86,11 @@ jobs:
           "$tsm" --socket "$dir/d.sock" daemon stop
 
   # The two checks against real MCPL hosts (next/acceptance), which `npm test` does not run: the
-  # agent-framework host with a mock model, and mcpl-cc-bridge's own host classes under bun. Each
-  # host is checked out at a pinned commit of its main and built as its README says; a host that
-  # is missing fails the job rather than skipping (ACCEPTANCE_REQUIRED). Move a pin when the host
-  # changes something the check depends on, and say so in the commit.
+  # agent-framework host with a mock model, and mcpl-cc-bridge's own host classes under bun. The
+  # first launches the server connectome-host makes of the shipped recipe fragment, which its own
+  # recipe check loads first. Each host is checked out at a pinned commit of its main and built as
+  # its README says; a host that is missing fails the job rather than skipping (ACCEPTANCE_REQUIRED).
+  # Move a pin when the host changes something the check depends on, and say so in the commit.
   acceptance:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -100,6 +101,11 @@ jobs:
           repository: anima-research/agent-framework
           ref: 36b6dfe9de397d865403c0b6b943681444b05db5
           path: .hosts/agent-framework
+      - uses: actions/checkout@v4
+        with:
+          repository: anima-research/connectome-host
+          ref: 5c189a47e7c124b967145d6abe378f107f3d913a
+          path: .hosts/connectome-host
       - uses: actions/checkout@v4
         with:
           repository: anima-research/mcpl-cc-bridge
@@ -121,6 +127,10 @@ jobs:
         # this job, so a dependency release cannot change the result. When moving the pin: `npm
         # install` in a checkout of the new commit, then copy its package-lock.json over ours.
         run: cp "$GITHUB_WORKSPACE/next/acceptance/agent-framework.package-lock.json" package-lock.json && npm ci --no-audit --no-fund && npm run build
+      - name: Install connectome-host
+        working-directory: .hosts/connectome-host
+        # Its install script builds the optional web UI, which the recipe check doesn't load.
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Install the bridge plugin
         working-directory: .hosts/mcpl-cc-bridge/plugins/mcpl-bridge
         run: bun install --frozen-lockfile
@@ -129,6 +139,7 @@ jobs:
         env:
           ACCEPTANCE_REQUIRED: '1'
           AGENT_FRAMEWORK: ${{ github.workspace }}/.hosts/agent-framework
+          CONNECTOME_HOST: ${{ github.workspace }}/.hosts/connectome-host
       # A resident whose gate defers what no rule names: woken with the shipped rules merged in,
       # and, without them, not woken, which shows the gate is in force.
       - name: Acceptance against agent-framework, gated
@@ -138,6 +149,7 @@ jobs:
         env:
           ACCEPTANCE_REQUIRED: '1'
           AGENT_FRAMEWORK: ${{ github.workspace }}/.hosts/agent-framework
+          CONNECTOME_HOST: ${{ github.workspace }}/.hosts/connectome-host
       - name: Acceptance against mcpl-cc-bridge
         run: npm run acceptance:bridge
         env:

@@ -9,6 +9,11 @@
 // daemon goes away, the host's own reconnect reaching a new daemon that runs nothing behind the
 // agent's back.
 //
+// The server it launches is the one connectome-host makes of the shipped recipe fragment
+// (next/config/agent-framework.recipe.json): connectome-recipe.ts, under bun, checks the fragment
+// with the host's validateRecipe and lists its servers as the host's start does, from a checkout of
+// connectome-host with its dependencies installed (CONNECTOME_HOST). BUN names bun, if not on PATH.
+//
 // ACCEPTANCE_GATE=shipped runs it under a gate whose default is defer, with next/config/
 // agent-framework.gate.json's rules merged in, as a resident whose gate defers unnamed events has
 // it; ACCEPTANCE_GATE=defer-only runs the same gate without those rules, where the end must enter
@@ -22,6 +27,11 @@ import * as path from 'node:path';
 const AF = process.env.AGENT_FRAMEWORK;
 if (!AF || !fs.existsSync(path.join(AF, 'dist/src/index.js'))) {
   console.log(`${process.env.ACCEPTANCE_REQUIRED === '1' ? 'FAIL' : 'skip'}: agent-framework dist not found at ${AF ?? '(AGENT_FRAMEWORK unset)'}`);
+  process.exit(process.env.ACCEPTANCE_REQUIRED === '1' ? 1 : 0);
+}
+const CH = process.env.CONNECTOME_HOST;
+if (!CH || !fs.existsSync(path.join(CH, 'src/recipe.ts'))) {
+  console.log(`${process.env.ACCEPTANCE_REQUIRED === '1' ? 'FAIL' : 'skip'}: connectome-host not found at ${CH ?? '(CONNECTOME_HOST unset)'}`);
   process.exit(process.env.ACCEPTANCE_REQUIRED === '1' ? 1 : 0);
 }
 const { AgentFramework } = await import(path.join(AF, 'dist/src/index.js'));
@@ -46,7 +56,19 @@ const deadline = setTimeout(() => {
 }, 180_000);
 
 const CONFIG = path.resolve(import.meta.dirname, '../config');
-const shippedServer = JSON.parse(fs.readFileSync(path.join(CONFIG, 'agent-framework.recipe.json'), 'utf8')).mcplServers[0];
+let listed;
+try {
+  listed = JSON.parse(execFileSync(process.env.BUN ?? 'bun', [path.join(import.meta.dirname, 'connectome-recipe.ts')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }));
+} catch (e) {
+  log('FAIL: connectome-host did not load the shipped recipe fragment\n  ', (e.stderr || e.message || String(e)).trim());
+  process.exit(1);
+}
+const shippedServer = listed.find((s) => s.id === 'terminal');
+if (!shippedServer) {
+  log(`FAIL: connectome-host lists no server "terminal" from the shipped recipe fragment: ${JSON.stringify(listed)}`);
+  process.exit(1);
+}
+log(`connectome-host loaded the shipped recipe fragment: ${JSON.stringify(shippedServer)}`);
 const GATE = process.env.ACCEPTANCE_GATE;
 let gateOption = {};
 if (GATE) {
