@@ -345,7 +345,9 @@ export function commandFile(kind: ShellKind, dir: string, id: number, text: stri
       `case $\{PS0-} in *'133;C;'*) ;; *) builtin printf '\\033]133;C;%s.%s;\\007' "$__tsm_c" "$__tsm_r" ;; esac`,
       `builtin history -s -- ${sq(text)}`,
       '__tsm_rt=$(builtin trap -p RETURN)',
-      `builtin trap '__tsm_ps=("$\{PIPESTATUS[@]}")' RETURN`,
+      // The assignment goes through eval: after a text file that ends in a backslash, bash 3.2 reads a trap's first word as a
+      // plain word, and an array assignment there is a syntax error.
+      `builtin trap 'builtin eval '\\''__tsm_ps=("$\{PIPESTATUS[@]}")'\\''' RETURN`,
       `builtin . ${sq(textFile)}`,
       '__tsm_st=$?',
       'case $(builtin trap -p RETURN) in *__tsm_ps=*) builtin trap - RETURN; builtin eval "$__tsm_rt" ;; esac',
